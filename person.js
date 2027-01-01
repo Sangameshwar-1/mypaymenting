@@ -6,23 +6,29 @@ import {
   readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
 } from "./ledger.js";
 import { openSettleModal } from "./settle.js";
+import { session, logout } from "./pin.js"; // blocks until a PIN is entered
 
 const personId = new URLSearchParams(location.search).get("id");
 const peopleRef = ref(db, "mypayments/people");
 const transactionsRef = ref(db, "mypayments/transactions");
 let person = null, transactions = {};
+// Owner sees and manages everything; a person signed in with their own PIN gets a read-only view.
+const isOwner = session.role === "owner";
 
 window.deleteDetailTransaction = async id => {
+  if (!isOwner) return;
   if (!confirm("Delete this transaction permanently?")) return;
   try { await remove(ref(db, "mypayments/transactions/" + id)); }
   catch (e) { alert("Could not delete transaction: " + e.message); }
 };
 window.toggleDetailStatement = async id => {
+  if (!isOwner) return;
   const t = transactions[id]; if (!t) return;
   try { await update(ref(db, "mypayments/transactions/" + id), { excluded: !isExcluded(t) }); }
   catch (e) { alert("Could not update transaction: " + e.message); }
 };
 window.editDetailTransaction = async id => {
+  if (!isOwner) return;
   const t = transactions[id]; if (!t) return;
   const amount = prompt("Amount:", t.amount ?? ""); if (amount === null) return;
   const value = Number(amount); if (!value || value <= 0) return alert("Enter a valid amount");
@@ -58,7 +64,7 @@ function createRow(id, t, balance) {
     + `<td>${escapeHtml(t.purpose || "")}</td>`
     + `<td><span class="type-badge ${type}">${escapeHtml(typeLabel(t))}</span>${t.settlement ? '<span class="settle-badge">Settlement</span>' : ""}${isExcluded(t) ? '<span class="excluded-badge">Not in statement</span>' : ""}</td>`
     + `<td><span class="platform-badge">${escapeHtml(platformLabel(t))}</span></td>`
-    + `<td class="action-cell"><button class="table-action edit-action" onclick="toggleDetailStatement('${id}')">${isExcluded(t) ? "Include" : "Exclude"}</button><button class="table-action edit-action" onclick="editDetailTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="deleteDetailTransaction('${id}')">Delete</button></td>`;
+    + (!isOwner ? "" : `<td class="action-cell"><button class="table-action edit-action" onclick="toggleDetailStatement('${id}')">${isExcluded(t) ? "Include" : "Exclude"}</button><button class="table-action edit-action" onclick="editDetailTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="deleteDetailTransaction('${id}')">Delete</button></td>`);
   return tr;
 }
 
@@ -79,7 +85,7 @@ function render() {
   document.getElementById("detailReceived").textContent = "₹" + formatMoney(credit);
   document.getElementById("detailRepaid").textContent = "₹" + formatMoney(debit);
   document.getElementById("detailBalance").textContent = "₹" + formatMoney(credit - debit);
-  settleBtn.hidden = false;
+  settleBtn.hidden = !isOwner;
   settleBtn.disabled = isSettled(credit - debit);
   settleBtn.title = settleBtn.disabled ? "Balance is already ₹0" : "";
 
@@ -95,7 +101,7 @@ function render() {
   const balances = runningBalances(Object.fromEntries(all));
   const wrap = document.createElement("div");
   wrap.className = "ledger-table-wrap";
-  wrap.innerHTML = '<table class="ledger-table"><thead><tr><th>Date</th><th>Time</th><th>Amt</th><th>Cmnt</th><th>Charges</th><th>Cmnt</th><th>Total</th><th title="Balance right after this transaction">Balance</th><th>Cmnt</th><th>Purpose</th><th>Type</th><th>Platform</th><th>Actions</th></tr></thead><tbody></tbody></table>';
+  wrap.innerHTML = '<table class="ledger-table"><thead><tr><th>Date</th><th>Time</th><th>Amt</th><th>Cmnt</th><th>Charges</th><th>Cmnt</th><th>Total</th><th title="Balance right after this transaction">Balance</th><th>Cmnt</th><th>Purpose</th><th>Type</th><th>Platform</th>' + (isOwner ? '<th>Actions</th>' : '') + '</tr></thead><tbody></tbody></table>';
   const tbody = wrap.querySelector("tbody");
   rows.forEach(([id, t]) => tbody.appendChild(createRow(id, t, balances[id])));
   c.appendChild(wrap);
@@ -136,6 +142,8 @@ function exportPdf() {
 }
 
 document.getElementById("backBtn").addEventListener("click", () => history.back());
+document.getElementById("backBtn").hidden = !isOwner;
+document.getElementById("lockBtn").addEventListener("click", logout);
 document.getElementById("detailPdfBtn").addEventListener("click", exportPdf);
 document.getElementById("settleBtn").addEventListener("click", () => {
   if (!person) return;

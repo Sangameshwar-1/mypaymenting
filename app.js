@@ -6,6 +6,7 @@ import {
   readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
 } from "./ledger.js";
 import { openSettleModal } from "./settle.js";
+import { logout, openPinDialog, setOwnerPin, setPersonPin } from "./pin.js"; // blocks until the owner PIN is entered
 
 let people = {};
 let transactions = {};
@@ -240,7 +241,7 @@ function displayPeople() {
     const settled = isSettled(balance);
     const d = document.createElement("div");
     d.className = "person";
-    d.innerHTML = `<div class="person-main" onclick="window.location.href='person.html?id=${encodeURIComponent(id)}'"><div class="person-name">${escapeHtml(p.name)}</div><div class="person-balance ${balance >= 0 ? "positive" : "negative"}">${balanceLabel(balance)}: ₹${formatMoney(Math.abs(balance))}</div></div><div class="person-actions"><button type="button" class="small-btn settle-btn" ${settled ? 'disabled title="Balance is already ₹0"' : ""} onclick="event.stopPropagation();window.settlePerson('${id}')">Settle up</button><button type="button" class="small-btn" onclick="event.stopPropagation();window.editPerson('${id}')">Edit</button><button type="button" class="small-btn danger" onclick="event.stopPropagation();window.deletePerson('${id}')">Delete</button></div>`;
+    d.innerHTML = `<div class="person-main" onclick="window.location.href='person.html?id=${encodeURIComponent(id)}'"><div class="person-name">${escapeHtml(p.name)}${p.pin ? ' <span class="pin-badge">PIN set</span>' : ""}</div><div class="person-balance ${balance >= 0 ? "positive" : "negative"}">${balanceLabel(balance)}: ₹${formatMoney(Math.abs(balance))}</div></div><div class="person-actions"><button type="button" class="small-btn" onclick="event.stopPropagation();window.setPin('${id}')">${p.pin ? "Change PIN" : "Set PIN"}</button><button type="button" class="small-btn settle-btn" ${settled ? 'disabled title="Balance is already ₹0"' : ""} onclick="event.stopPropagation();window.settlePerson('${id}')">Settle up</button><button type="button" class="small-btn" onclick="event.stopPropagation();window.editPerson('${id}')">Edit</button><button type="button" class="small-btn danger" onclick="event.stopPropagation();window.deletePerson('${id}')">Delete</button></div>`;
     c.appendChild(d);
   });
 }
@@ -248,6 +249,15 @@ window.toggleStatement = async function(id) {
   const t = transactions[id]; if (!t) return;
   try { await update(ref(db, `mypayments/transactions/${id}`), { excluded: !isExcluded(t) }); }
   catch (e) { alert(`Could not update transaction: ${e.message}`); }
+};
+window.setPin = function(id) {
+  const person = people[id]; if (!person) return;
+  openPinDialog({
+    title: `PIN for ${person.name}`,
+    note: `${person.name} will pick their name and enter this PIN to see only their own transactions (view-only).`,
+    onSave: pin => setPersonPin(id, pin),
+    onRemove: person.pin ? () => setPersonPin(id, null) : null
+  });
 };
 window.settlePerson = function(id) {
   const person = people[id]; if (!person) return;
@@ -362,6 +372,12 @@ document.getElementById("cancelEditBtn").addEventListener("click", closeEditModa
 document.getElementById("cancelEditBtn2")?.addEventListener("click", closeEditModal);
 document.getElementById("saveEditBtn").addEventListener("click", saveEditedTransaction);
 document.getElementById("downloadPdfBtn").addEventListener("click", () => exportToPdf("all"));
+document.getElementById("lockBtn").addEventListener("click", logout);
+document.getElementById("ownerPinBtn").addEventListener("click", () => openPinDialog({
+  title: "Change owner PIN",
+  note: "The owner PIN opens every account and is needed to set PINs for other people.",
+  onSave: setOwnerPin
+}));
 document.getElementById("ledgerPdfBtn").addEventListener("click", () => exportToPdf(document.getElementById("filterPerson").value, true));
 document.getElementById("editModal").addEventListener("click", e => { if (e.target.id === "editModal") closeEditModal(); });
 document.getElementById("filterPerson").addEventListener("change", displayTransactions);

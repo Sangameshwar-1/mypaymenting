@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Payments</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 </head>
 <body>
-<header><div class="header-inner"><div><div class="eyebrow">PERSONAL FINANCE</div><h1>My Payments</h1><p>Track credits, debits and outstanding balances</p></div><button id="downloadPdfBtn" type="button" class="header-pdf">Download PDF</button></div></header>
+<header><div class="header-inner"><div><div class="eyebrow">PERSONAL FINANCE</div><h1>My Payments</h1><p>Track credits, debits and outstanding balances</p></div><div class="header-actions"><button id="ownerPinBtn" type="button" class="header-pdf">Owner PIN</button><button id="downloadPdfBtn" type="button" class="header-pdf">Download PDF</button><button id="lockBtn" type="button" class="header-pdf header-lock">Lock</button></div></div></header>
 <main>
 <section class="summary">
 <div class="card credit-card"><span>Credit</span><strong id="totalTaken" class="taken-text">₹0</strong></div>
@@ -40,5 +40,5 @@
 <div id="editOtherTypeWrap"><label>Other type</label><input id="editOtherType" placeholder="Enter type"></div><div><label>Platform</label><select id="editPlatform"><option>PhonePe</option><option>GPay</option><option>WhatsApp</option><option>Paytm</option><option>Amazon Pay</option><option>Bank Transfer</option><option>Cash</option><option>Other</option></select></div>
 <div id="editOtherPlatformWrap"><label>Other platform</label><input id="editOtherPlatform" placeholder="Enter platform"></div><div><label>Amount</label><input type="number" id="editAmount" min="0" step="0.01"></div><div><label>Amount comment</label><input id="editAmountComment"></div><div><label>Purpose</label><input id="editPurpose"></div><div><label>Total comment</label><input id="editDescription"></div>
 </div><label class="check-wrap statement-check"><input type="checkbox" id="editIncludeInStatement" checked>Include in statement</label><div class="charge-box"><div class="charge-title"><div><strong>Charges</strong><span class="section-note">Optional</span></div><button type="button" id="addEditChargeBtn" class="small-btn">+ Add charge</button></div><div class="charge-head"><span>Method</span><span>Value</span><span>Included?</span><span>Comment</span><span></span></div><div id="editChargesList"></div><div id="editChargePreview" class="charge-preview">Charges: ₹0 • Total: ₹0</div></div></div><div class="modal-footer"><button type="button" id="cancelEditBtn2" class="secondary-btn">Cancel</button><button type="button" id="saveEditBtn" class="primary-btn">Save changes</button></div></div></div>
-<script type="module" src="app.js?v=10"></script>
+<script type="module" src="app.js?v=11"></script>
 </body></html>
