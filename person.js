@@ -2,7 +2,7 @@ import { db, ref, update, remove, onValue } from "./firebase.js";
 import {
   formatMoney, formatSignedMoney, escapeHtml, normalizedType, typeLabel, platformLabel,
   getCharges, chargeTotal, transactionTotal, chargeDisplay, fallbackTime, isSettled,
-  compareChronological, runningBalances, isExcluded, statementTotals, excludedText,
+  compareChronological, runningBalances, pdfText, isExcluded, statementTotals, excludedText,
   readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
 } from "./ledger.js";
 import { openSettleModal } from "./settle.js";
@@ -112,7 +112,7 @@ function exportPdf() {
   const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" }), margin = 28;
   doc.setFontSize(18); doc.setTextColor(23, 32, 51); doc.text((person?.name || "Person") + " - Payment Ledger", margin, 30);
   doc.setFontSize(9); doc.setTextColor(100, 110, 125); doc.text("Generated: " + new Date().toLocaleString("en-IN"), margin, 45);
-  if (applied) doc.text("Filters: " + describeFilters(filters), margin, 57);
+  if (applied) doc.text(pdfText("Filters: " + describeFilters(filters)), margin, 57);
   const rows = list.map(([id, t]) => {
     const base = Number(t.amount) || 0, cs = getCharges(t);
     return [
@@ -126,7 +126,7 @@ function exportPdf() {
   });
   doc.autoTable({
     head: [["Date", "Time", "Amt", "Amt Cmnt", "Charges", "Charge Cmnt", "Total", "Balance", "Total Cmnt", "Purpose", "Type", "Platform"]],
-    body: rows, startY: applied ? 68 : 58, margin: { left: margin, right: margin }, theme: "grid",
+    body: rows.map(r => r.map(pdfText)), startY: applied ? 68 : 58, margin: { left: margin, right: margin }, theme: "grid",
     styles: { fontSize: 7, cellPadding: 3, overflow: "linebreak", valign: "middle" },
     headStyles: { fillColor: [23, 32, 51], textColor: [255, 255, 255], fontStyle: "bold", fontSize: 7 },
     alternateRowStyles: { fillColor: [247, 249, 251] },

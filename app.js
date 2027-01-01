@@ -2,7 +2,7 @@ import { db, ref, push, set, update, remove, onValue } from "./firebase.js";
 import {
   PLATFORMS, formatMoney, formatSignedMoney, balanceLabel, isSettled, escapeHtml, normalizedType, typeLabel, platformLabel,
   getCharges, chargeTotal, addedChargeTotal, transactionTotal, chargeDisplay, fallbackTime,
-  compareChronological, runningBalances, isExcluded, statementTotals, excludedText, localDate, localTime,
+  compareChronological, runningBalances, pdfText, isExcluded, statementTotals, excludedText, localDate, localTime,
   readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
 } from "./ledger.js";
 import { openSettleModal } from "./settle.js";
@@ -334,10 +334,10 @@ function exportToPdf(personFilter = "all", useFilters = false) {
   const title = personFilter === "all" ? "My Payments Ledger" : `${people[personFilter]?.name || "Person"} - Payment Ledger`;
   doc.setFontSize(18); doc.setTextColor(23,32,51); doc.text(title, margin, 30);
   doc.setFontSize(9); doc.setTextColor(100,110,125); doc.text(`Generated: ${new Date().toLocaleString("en-IN")}`, margin, 45);
-  if (applied) doc.text(`Filters: ${describeFilters(applied)}`, margin, 57);
+  if (applied) doc.text(pdfText(`Filters: ${describeFilters(applied)}`), margin, 57);
   doc.autoTable({
     head: [["Person","Date","Time","Amt","Amt Cmnt","Charges","Charge Cmnt","Total","Balance","Total Cmnt","Purpose","Type","Platform"]],
-    body: rows,
+    body: rows.map(r => r.map(pdfText)),
     startY: applied ? 68 : 58,
     margin: { left: margin, right: margin },
     theme: "grid",

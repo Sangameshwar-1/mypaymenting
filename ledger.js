@@ -6,6 +6,11 @@ export const PLATFORMS = ["PhonePe", "GPay", "WhatsApp", "Paytm", "Amazon Pay", 
 export function formatMoney(n) {
   return Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
+// jsPDF's built-in fonts have no ₹ glyph (it prints as a stray "¹" and spaces out the digits),
+// so PDF text uses "Rs." instead.
+export function pdfText(value) {
+  return String(value ?? "").replace(/₹\s*/g, "Rs. ");
+}
 export function roundMoney(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
