@@ -2,7 +2,7 @@ import { db, ref, update, remove, onValue } from "./firebase.js";
 import {
   formatMoney, formatSignedMoney, escapeHtml, normalizedType, typeLabel, platformLabel,
   getCharges, chargeTotal, transactionTotal, chargeDisplay, fallbackTime, isSettled,
-  compareChronological, runningBalances,
+  compareChronological, runningBalances, isExcluded, statementTotals, excludedText,
   readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
 } from "./ledger.js";
 import { openSettleModal } from "./settle.js";
@@ -16,6 +16,11 @@ window.deleteDetailTransaction = async id => {
   if (!confirm("Delete this transaction permanently?")) return;
   try { await remove(ref(db, "mypayments/transactions/" + id)); }
   catch (e) { alert("Could not delete transaction: " + e.message); }
+};
+window.toggleDetailStatement = async id => {
+  const t = transactions[id]; if (!t) return;
+  try { await update(ref(db, "mypayments/transactions/" + id), { excluded: !isExcluded(t) }); }
+  catch (e) { alert("Could not update transaction: " + e.message); }
 };
 window.editDetailTransaction = async id => {
   const t = transactions[id]; if (!t) return;
@@ -33,12 +38,7 @@ function personEntries() {
   return Object.entries(transactions).filter(([, t]) => t.personId === personId);
 }
 function personBalance(entries) {
-  let credit = 0, debit = 0;
-  entries.forEach(([, t]) => {
-    if (normalizedType(t) === "credit") credit += transactionTotal(t);
-    else if (normalizedType(t) === "debit") debit += transactionTotal(t);
-  });
-  return { credit, debit };
+  return statementTotals(entries.map(([, t]) => t));
 }
 
 function createRow(id, t, balance) {
@@ -47,6 +47,7 @@ function createRow(id, t, balance) {
   const chargeText = cs.length ? cs.map(x => chargeDisplay(x, base)).join(" • ") : "₹0";
   const type = normalizedType(t);
   const tr = document.createElement("tr");
+  if (isExcluded(t)) tr.className = "excluded-row";
   tr.innerHTML = `<td>${escapeHtml(t.date || "")}</td><td>${escapeHtml(fallbackTime(t))}</td><td class="amount-cell">₹${formatMoney(base)}</td>`
     + `<td class="comment-cell" title="${escapeHtml(t.amountComment || "")}">${escapeHtml(t.amountComment || "")}</td>`
     + `<td class="charge-detail" title="${escapeHtml(chargeText)}">₹${formatMoney(sum)}${cs.length ? `<small> (${escapeHtml(chargeText)})</small>` : ""}</td>`
@@ -55,9 +56,9 @@ function createRow(id, t, balance) {
     + `<td class="balance-cell ${balance >= 0 ? "positive" : "negative"}">${formatSignedMoney(balance)}</td>`
     + `<td class="comment-cell" title="${escapeHtml(t.description || "")}">${escapeHtml(t.description || "")}</td>`
     + `<td>${escapeHtml(t.purpose || "")}</td>`
-    + `<td><span class="type-badge ${type}">${escapeHtml(typeLabel(t))}</span>${t.settlement ? '<span class="settle-badge">Settlement</span>' : ""}</td>`
+    + `<td><span class="type-badge ${type}">${escapeHtml(typeLabel(t))}</span>${t.settlement ? '<span class="settle-badge">Settlement</span>' : ""}${isExcluded(t) ? '<span class="excluded-badge">Not in statement</span>' : ""}</td>`
     + `<td><span class="platform-badge">${escapeHtml(platformLabel(t))}</span></td>`
-    + `<td class="action-cell"><button class="table-action edit-action" onclick="editDetailTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="deleteDetailTransaction('${id}')">Delete</button></td>`;
+    + `<td class="action-cell"><button class="table-action edit-action" onclick="toggleDetailStatement('${id}')">${isExcluded(t) ? "Include" : "Exclude"}</button><button class="table-action edit-action" onclick="editDetailTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="deleteDetailTransaction('${id}')">Delete</button></td>`;
   return tr;
 }
 
@@ -73,7 +74,8 @@ function render() {
   title.textContent = person.name;
 
   const all = personEntries();
-  const { credit, debit } = personBalance(all);
+  const { credit, debit, excludedCount, excludedNet } = personBalance(all);
+  document.getElementById("detailExcluded").textContent = excludedText({ excludedCount, excludedNet });
   document.getElementById("detailReceived").textContent = "₹" + formatMoney(credit);
   document.getElementById("detailRepaid").textContent = "₹" + formatMoney(debit);
   document.getElementById("detailBalance").textContent = "₹" + formatMoney(credit - debit);
@@ -105,7 +107,7 @@ function exportPdf() {
   const filters = readFilters();
   const applied = filtersActive(filters);
   const balances = runningBalances(Object.fromEntries(all));
-  const list = all.filter(([, t]) => matchesFilters(t, filters)).sort(compareChronological);
+  const list = all.filter(([, t]) => !isExcluded(t) && matchesFilters(t, filters)).sort(compareChronological);
   if (!list.length) return alert(applied ? "No transactions match the current filters." : "No transactions to export.");
   const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" }), margin = 28;
   doc.setFontSize(18); doc.setTextColor(23, 32, 51); doc.text((person?.name || "Person") + " - Payment Ledger", margin, 30);

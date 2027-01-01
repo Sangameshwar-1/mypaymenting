@@ -71,8 +71,32 @@ export function chargeDisplay(charge, baseAmount) {
   if (charge.kind === "percentage") return `${formatMoney(charge.value)}% ${charge.included ? "included" : "added"} = ₹${formatMoney(computed)}`;
   return `₹${formatMoney(computed)}`;
 }
+// Transactions can be left out of the statement (t.excluded === true). They stay visible in the
+// ledger but never count towards balances, totals or PDFs. Missing flag = included.
+export function isExcluded(t) {
+  return t.excluded === true;
+}
+// Totals for a list of transactions: credit/debit from included ones; excluded ones summed separately.
+export function statementTotals(list) {
+  const x = { credit: 0, debit: 0, excludedCount: 0, excludedNet: 0 };
+  list.forEach(t => {
+    const type = normalizedType(t);
+    const total = transactionTotal(t);
+    if (isExcluded(t)) {
+      x.excludedCount++;
+      if (type === "credit") x.excludedNet += total;
+      else if (type === "debit") x.excludedNet -= total;
+    } else if (type === "credit") x.credit += total;
+    else if (type === "debit") x.debit += total;
+  });
+  return x;
+}
+export function excludedText(x) {
+  return x.excludedCount ? `Not in statement: ${x.excludedCount} (net ${formatSignedMoney(x.excludedNet)})` : "";
+}
 // Effect of a transaction on the balance: credit adds, debit subtracts, "other" is neutral.
 export function signedTotal(t) {
+  if (isExcluded(t)) return 0;
   const type = normalizedType(t);
   if (type === "credit") return transactionTotal(t);
   if (type === "debit") return -transactionTotal(t);
@@ -184,11 +208,8 @@ export function populatePlatformFilter(platforms) {
 export function renderFilterSummary(el, matched, scopeCount, f) {
   if (!el) return;
   if (!filtersActive(f)) { el.hidden = true; el.textContent = ""; return; }
-  let credit = 0, debit = 0;
-  matched.forEach(t => {
-    if (normalizedType(t) === "credit") credit += transactionTotal(t);
-    else if (normalizedType(t) === "debit") debit += transactionTotal(t);
-  });
+  const x = statementTotals(matched);
   el.hidden = false;
-  el.textContent = `Showing ${matched.length} of ${scopeCount} transactions · Credit ₹${formatMoney(credit)} · Debit ₹${formatMoney(debit)} · Net ${formatSignedMoney(credit - debit)}`;
+  el.textContent = `Showing ${matched.length} of ${scopeCount} transactions · Credit ₹${formatMoney(x.credit)} · Debit ₹${formatMoney(x.debit)} · Net ${formatSignedMoney(x.credit - x.debit)}`
+    + (x.excludedCount ? ` · ${excludedText(x)}` : "");
 }
