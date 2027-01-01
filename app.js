@@ -1,4 +1,11 @@
 import { db, ref, push, set, update, remove, onValue } from "./firebase.js";
+import {
+  PLATFORMS, formatMoney, formatSignedMoney, balanceLabel, isSettled, escapeHtml, normalizedType, typeLabel, platformLabel,
+  getCharges, chargeTotal, addedChargeTotal, transactionTotal, chargeDisplay, fallbackTime,
+  compareChronological, runningBalances, localDate, localTime,
+  readFilters, filtersActive, describeFilters, matchesFilters, bindFilterControls, populatePlatformFilter, renderFilterSummary
+} from "./ledger.js";
+import { openSettleModal } from "./settle.js";
 
 let people = {};
 let transactions = {};
@@ -7,51 +14,6 @@ let editingTransactionId = null;
 const peopleRef = ref(db, "mypayments/people");
 const transactionsRef = ref(db, "mypayments/transactions");
 
-function formatMoney(n) {
-  return Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-function escapeHtml(text) {
-  const d = document.createElement("div");
-  d.textContent = String(text ?? "");
-  return d.innerHTML;
-}
-function normalizedType(t) {
-  return t.type === "taken" ? "credit" : t.type === "repaid" ? "debit" : (t.type || "other");
-}
-function typeLabel(t) {
-  const type = normalizedType(t);
-  return type === "credit" ? "Credit" : type === "debit" ? "Debit" : (t.otherType || "Other");
-}
-function platformLabel(t) { return t.platform || t.method || "Other"; }
-
-function chargeValue(charge, baseAmount) {
-  const value = Number(charge.value ?? charge.amount) || 0;
-  if (charge.kind === "percentage") {
-    if (!value) return 0;
-    return charge.included
-      ? baseAmount - baseAmount / (1 + value / 100)
-      : baseAmount * value / 100;
-  }
-  return value;
-}
-function isIncludedCharge(charge) {
-  return charge.kind === "percentage" && charge.included === true;
-}
-function getCharges(t) {
-  return Array.isArray(t.charges)
-    ? t.charges
-    : (Number(t.charge) ? [{ kind: "fixed", value: Number(t.charge), amount: Number(t.charge), comment: "" }] : []);
-}
-function chargeTotal(charges, baseAmount = 0) {
-  return charges.reduce((sum, charge) => sum + chargeValue(charge, baseAmount), 0);
-}
-function addedChargeTotal(charges, baseAmount = 0) {
-  return charges.reduce((sum, charge) => sum + (isIncludedCharge(charge) ? 0 : chargeValue(charge, baseAmount)), 0);
-}
-function transactionTotal(t) {
-  const amount = Number(t.amount) || 0;
-  return amount + addedChargeTotal(getCharges(t), amount);
-}
 function personTotals(personId) {
   return Object.values(transactions).reduce((x, t) => {
     if (t.personId !== personId) return x;
@@ -61,15 +23,6 @@ function personTotals(personId) {
     return x;
   }, { credit: 0, debit: 0 });
 }
-function fallbackTime(t) {
-  if (t.time) return t.time;
-  if (t.createdAt) {
-    const d = new Date(t.createdAt);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-  return "00:00";
-}
-function transactionSortValue(t) { return `${t.date || "0000-00-00"}T${t.time || "00:00"}`; }
 
 function readChargeRows(selector, edit = false) {
   return [...document.querySelectorAll(`${selector} .charge-row`)]
@@ -156,14 +109,6 @@ function updateEditFields() {
   document.getElementById("editOtherTypeWrap").style.display = document.getElementById("editType").value === "other" ? "block" : "none";
   document.getElementById("editOtherPlatformWrap").style.display = document.getElementById("editPlatform").value === "Other" ? "block" : "none";
 }
-function localDate() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-}
-function localTime() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
-}
 function setToday() {
   document.getElementById("transactionDate").value = localDate();
   document.getElementById("transactionTime").value = localTime();
@@ -226,10 +171,9 @@ window.editTransaction = function(id) {
   document.getElementById("editTime").value = fallbackTime(t);
   document.getElementById("editType").value = normalizedType(t);
   document.getElementById("editOtherType").value = t.otherType || "";
-  const known = ["PhonePe","GPay","WhatsApp","Paytm","Amazon Pay","Bank Transfer","Cash"];
   const platform = platformLabel(t);
-  document.getElementById("editPlatform").value = known.includes(platform) ? platform : "Other";
-  document.getElementById("editOtherPlatform").value = known.includes(platform) ? "" : platform;
+  document.getElementById("editPlatform").value = PLATFORMS.includes(platform) ? platform : "Other";
+  document.getElementById("editOtherPlatform").value = PLATFORMS.includes(platform) ? "" : platform;
   document.getElementById("editAmount").value = t.amount ?? "";
   document.getElementById("editAmountComment").value = t.amountComment || "";
   document.getElementById("editPurpose").value = t.purpose || "";
@@ -275,21 +219,18 @@ window.saveEditedTransaction = async function() {
   } catch (e) { alert(`Could not save changes: ${e.message}`); }
 };
 
-function chargeDisplay(charge, baseAmount) {
-  const computed = chargeValue(charge, baseAmount);
-  if (charge.kind === "percentage") return `${formatMoney(charge.value)}% ${charge.included ? "included" : "added"} = ₹${formatMoney(computed)}`;
-  return `₹${formatMoney(computed)}`;
-}
-function createTableRow(id, t) {
+const LEDGER_HEAD = `<th>Date</th><th>Time</th><th>Amt</th><th>Cmnt</th><th>Charges</th><th>Cmnt</th><th>Total</th><th title="Balance with this person right after this transaction">Balance</th><th>Cmnt</th><th>Purpose</th><th>Type</th><th>Platform</th><th>Actions</th>`;
+
+function createTableRow(id, t, balance) {
   const tr = document.createElement("tr");
   const charges = getCharges(t);
   const base = Number(t.amount) || 0;
-  const chargeSum = chargeTotal(charges, base);
   const chargeText = charges.length ? charges.map(c => chargeDisplay(c, base)).join(" • ") : "₹0";
   const chargeComments = charges.map(c => c.comment).filter(Boolean).join("; ");
   const type = normalizedType(t);
   const total = transactionTotal(t);
-  tr.innerHTML = `<td>${escapeHtml(t.date || "")}</td><td>${escapeHtml(fallbackTime(t))}</td><td class="amount-cell">₹${formatMoney(base)}</td><td class="comment-cell" title="${escapeHtml(t.amountComment || "")}">${escapeHtml(t.amountComment || "")}</td><td class="charge-detail" title="${escapeHtml(chargeText)}">${escapeHtml(chargeText)}</td><td class="comment-cell" title="${escapeHtml(chargeComments)}">${escapeHtml(chargeComments)}</td><td class="total-cell ${type === "credit" ? "taken-text" : type === "debit" ? "repaid-text" : ""}">${type === "credit" ? "+" : type === "debit" ? "-" : ""}₹${formatMoney(total)}</td><td class="comment-cell" title="${escapeHtml(t.description || "")}">${escapeHtml(t.description || "")}</td><td>${escapeHtml(t.purpose || "")}</td><td><span class="type-badge ${type}">${escapeHtml(typeLabel(t))}</span></td><td><span class="platform-badge">${escapeHtml(platformLabel(t))}</span></td><td class="action-cell"><button class="table-action edit-action" onclick="window.editTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="window.deleteTransaction('${id}')">Delete</button></td>`;
+  const settlementBadge = t.settlement ? `<span class="settle-badge">Settlement</span>` : "";
+  tr.innerHTML = `<td>${escapeHtml(t.date || "")}</td><td>${escapeHtml(fallbackTime(t))}</td><td class="amount-cell">₹${formatMoney(base)}</td><td class="comment-cell" title="${escapeHtml(t.amountComment || "")}">${escapeHtml(t.amountComment || "")}</td><td class="charge-detail" title="${escapeHtml(chargeText)}">${escapeHtml(chargeText)}</td><td class="comment-cell" title="${escapeHtml(chargeComments)}">${escapeHtml(chargeComments)}</td><td class="total-cell ${type === "credit" ? "taken-text" : type === "debit" ? "repaid-text" : ""}">${type === "credit" ? "+" : type === "debit" ? "-" : ""}₹${formatMoney(total)}</td><td class="balance-cell ${balance >= 0 ? "positive" : "negative"}">${formatSignedMoney(balance)}</td><td class="comment-cell" title="${escapeHtml(t.description || "")}">${escapeHtml(t.description || "")}</td><td>${escapeHtml(t.purpose || "")}</td><td><span class="type-badge ${type}">${escapeHtml(typeLabel(t))}</span>${settlementBadge}</td><td><span class="platform-badge">${escapeHtml(platformLabel(t))}</span></td><td class="action-cell"><button class="table-action edit-action" onclick="window.editTransaction('${id}')">Edit</button><button class="table-action delete-action" onclick="window.deleteTransaction('${id}')">Delete</button></td>`;
   return tr;
 }
 function displayPeople() {
@@ -298,30 +239,49 @@ function displayPeople() {
   if (!Object.keys(people).length) return c.innerHTML = "<p class='empty'>No people added yet.</p>";
   Object.entries(people).forEach(([id,p]) => {
     const x = personTotals(id), balance = x.credit - x.debit;
+    const settled = isSettled(balance);
     const d = document.createElement("div");
     d.className = "person";
-    d.innerHTML = `<div class="person-main" onclick="window.location.href='person.html?id=${encodeURIComponent(id)}'"><div class="person-name">${escapeHtml(p.name)}</div><div class="person-balance ${balance >= 0 ? "positive" : "negative"}">${balance >= 0 ? "Receivable" : "Payable"}: ₹${formatMoney(Math.abs(balance))}</div></div><div class="person-actions"><button type="button" class="small-btn" onclick="event.stopPropagation();window.editPerson('${id}')">Edit</button><button type="button" class="small-btn danger" onclick="event.stopPropagation();window.deletePerson('${id}')">Delete</button></div>`;
+    d.innerHTML = `<div class="person-main" onclick="window.location.href='person.html?id=${encodeURIComponent(id)}'"><div class="person-name">${escapeHtml(p.name)}</div><div class="person-balance ${balance >= 0 ? "positive" : "negative"}">${balanceLabel(balance)}: ₹${formatMoney(Math.abs(balance))}</div></div><div class="person-actions"><button type="button" class="small-btn settle-btn" ${settled ? 'disabled title="Balance is already ₹0"' : ""} onclick="event.stopPropagation();window.settlePerson('${id}')">Settle up</button><button type="button" class="small-btn" onclick="event.stopPropagation();window.editPerson('${id}')">Edit</button><button type="button" class="small-btn danger" onclick="event.stopPropagation();window.deletePerson('${id}')">Delete</button></div>`;
     c.appendChild(d);
   });
 }
+window.settlePerson = function(id) {
+  const person = people[id]; if (!person) return;
+  const x = personTotals(id);
+  openSettleModal({ personId: id, name: person.name, balance: x.credit - x.debit });
+};
 function displayTransactions() {
   const c = document.getElementById("transactionsList");
-  const filter = document.getElementById("filterPerson").value;
+  const personFilter = document.getElementById("filterPerson").value;
+  const filters = readFilters();
+  const active = filtersActive(filters);
+  const balances = runningBalances(transactions);
   c.innerHTML = "";
-  const ids = (filter === "all" ? Object.keys(people) : [filter]).filter(id => people[id]);
+  const ids = (personFilter === "all" ? Object.keys(people) : [personFilter]).filter(id => people[id]);
+  const matched = [];
+  let scopeCount = 0;
   ids.forEach(personId => {
+    const name = people[personId].name;
+    const all = Object.entries(transactions).filter(([,t]) => t.personId === personId);
+    const rows = all.filter(([,t]) => matchesFilters(t, filters, name));
+    scopeCount += all.length;
+    rows.forEach(([,t]) => matched.push(t));
+    if (active && !rows.length) return;
     const section = document.createElement("div");
     section.className = "person-ledger";
-    const x = personTotals(personId);
-    section.innerHTML = `<div class="ledger-header"><div><h3>${escapeHtml(people[personId].name)}</h3><span class="ledger-balance">${x.credit-x.debit >= 0 ? "Receivable" : "Payable"}: ₹${formatMoney(Math.abs(x.credit-x.debit))}</span></div></div><div class="ledger-table-wrap"><table class="ledger-table"><thead><tr><th>Date</th><th>Time</th><th>Amt</th><th>Cmnt</th><th>Charges</th><th>Cmnt</th><th>Total</th><th>Cmnt</th><th>Purpose</th><th>Type</th><th>Platform</th><th>Actions</th></tr></thead><tbody></tbody></table></div>`;
+    const x = personTotals(personId), balance = x.credit - x.debit;
+    const shown = active ? ` · ${rows.length} of ${all.length} shown` : "";
+    section.innerHTML = `<div class="ledger-header"><div><h3>${escapeHtml(name)}</h3><span class="ledger-balance">${balanceLabel(balance)}: ₹${formatMoney(Math.abs(balance))}${shown}</span></div></div><div class="ledger-table-wrap"><table class="ledger-table"><thead><tr>${LEDGER_HEAD}</tr></thead><tbody></tbody></table></div>`;
     const tbody = section.querySelector("tbody");
-    Object.entries(transactions)
-      .filter(([,t]) => t.personId === personId)
-      .sort((a,b) => transactionSortValue(b[1]).localeCompare(transactionSortValue(a[1])) || (b[1].createdAt||0)-(a[1].createdAt||0))
-      .forEach(([id,t]) => tbody.appendChild(createTableRow(id,t)));
+    rows
+      .sort((a,b) => compareChronological(b, a))
+      .forEach(([id,t]) => tbody.appendChild(createTableRow(id, t, balances[id])));
     c.appendChild(section);
   });
+  renderFilterSummary(document.getElementById("filterSummary"), matched, scopeCount, filters);
   if (!ids.length) c.innerHTML = "<p class='empty'>No people added yet.</p>";
+  else if (!c.children.length) c.innerHTML = "<p class='empty'>No transactions match these filters.</p>";
 }
 function updateDashboard() {
   let credit = 0, debit = 0;
@@ -334,11 +294,14 @@ function updateDashboard() {
   document.getElementById("totalBalance").textContent = `₹${formatMoney(credit-debit)}`;
 }
 
-function pdfRows(filter = "all") {
+// filters = null exports everything for the chosen person(s).
+function pdfRows(personFilter = "all", filters = null) {
+  const balances = runningBalances(transactions);
   return Object.entries(transactions)
-    .filter(([,t]) => filter === "all" || t.personId === filter)
-    .sort((a,b) => transactionSortValue(a[1]).localeCompare(transactionSortValue(b[1])))
-    .map(([,t]) => {
+    .filter(([,t]) => personFilter === "all" || t.personId === personFilter)
+    .filter(([,t]) => !filters || matchesFilters(t, filters, people[t.personId]?.name || ""))
+    .sort(compareChronological)
+    .map(([id,t]) => {
       const charges = getCharges(t);
       const base = Number(t.amount) || 0;
       return [
@@ -350,33 +313,37 @@ function pdfRows(filter = "all") {
         charges.length ? charges.map(c => chargeDisplay(c,base)).join("\n") : "₹0",
         charges.map(c => c.comment).filter(Boolean).join("; ") || "-",
         `₹${formatMoney(transactionTotal(t))}`,
+        formatSignedMoney(balances[id]),
         t.description || "-",
         t.purpose || "-",
-        typeLabel(t),
+        t.settlement ? `${typeLabel(t)} (Settlement)` : typeLabel(t),
         platformLabel(t)
       ];
     });
 }
-function exportToPdf(filter = "all") {
+function exportToPdf(personFilter = "all", useFilters = false) {
   if (!window.jspdf?.jsPDF) return alert("PDF export library is not loaded. Refresh the page and try again.");
-  const rows = pdfRows(filter);
-  if (!rows.length) return alert("No transactions to export.");
+  const filters = useFilters ? readFilters() : null;
+  const applied = filters && filtersActive(filters) ? filters : null;
+  const rows = pdfRows(personFilter, applied);
+  if (!rows.length) return alert(applied ? "No transactions match the current filters." : "No transactions to export.");
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   const margin = 28;
-  const title = filter === "all" ? "My Payments Ledger" : `${people[filter]?.name || "Person"} - Payment Ledger`;
+  const title = personFilter === "all" ? "My Payments Ledger" : `${people[personFilter]?.name || "Person"} - Payment Ledger`;
   doc.setFontSize(18); doc.setTextColor(23,32,51); doc.text(title, margin, 30);
   doc.setFontSize(9); doc.setTextColor(100,110,125); doc.text(`Generated: ${new Date().toLocaleString("en-IN")}`, margin, 45);
+  if (applied) doc.text(`Filters: ${describeFilters(applied)}`, margin, 57);
   doc.autoTable({
-    head: [["Person","Date","Time","Amt","Amt Cmnt","Charges","Charge Cmnt","Total","Total Cmnt","Purpose","Type","Platform"]],
+    head: [["Person","Date","Time","Amt","Amt Cmnt","Charges","Charge Cmnt","Total","Balance","Total Cmnt","Purpose","Type","Platform"]],
     body: rows,
-    startY: 58,
+    startY: applied ? 68 : 58,
     margin: { left: margin, right: margin },
     theme: "grid",
     styles: { fontSize: 6.5, cellPadding: 3, overflow: "linebreak", valign: "middle" },
     headStyles: { fillColor: [23,32,51], textColor: [255,255,255], fontStyle: "bold", fontSize: 7 },
     alternateRowStyles: { fillColor: [247,249,251] },
-    columnStyles: { 0:{cellWidth:70},1:{cellWidth:55},2:{cellWidth:38},3:{cellWidth:52},4:{cellWidth:65},5:{cellWidth:95},6:{cellWidth:70},7:{cellWidth:55},8:{cellWidth:65},9:{cellWidth:60},10:{cellWidth:52},11:{cellWidth:65} }
+    columnStyles: { 0:{cellWidth:70},1:{cellWidth:55},2:{cellWidth:38},3:{cellWidth:52},4:{cellWidth:60},5:{cellWidth:85},6:{cellWidth:70},7:{cellWidth:55},8:{cellWidth:55},9:{cellWidth:65},10:{cellWidth:60},11:{cellWidth:52},12:{cellWidth:65} }
   });
   doc.save(`my-payments-ledger-${new Date().toISOString().slice(0,10)}.pdf`);
 }
@@ -394,12 +361,13 @@ document.getElementById("cancelEditBtn").addEventListener("click", closeEditModa
 document.getElementById("cancelEditBtn2")?.addEventListener("click", closeEditModal);
 document.getElementById("saveEditBtn").addEventListener("click", saveEditedTransaction);
 document.getElementById("downloadPdfBtn").addEventListener("click", () => exportToPdf("all"));
-document.getElementById("ledgerPdfBtn").addEventListener("click", () => exportToPdf(document.getElementById("filterPerson").value));
+document.getElementById("ledgerPdfBtn").addEventListener("click", () => exportToPdf(document.getElementById("filterPerson").value, true));
 document.getElementById("editModal").addEventListener("click", e => { if (e.target.id === "editModal") closeEditModal(); });
 document.getElementById("filterPerson").addEventListener("change", displayTransactions);
+bindFilterControls(displayTransactions);
 
 onValue(peopleRef, snapshot => { people = snapshot.val() || {}; updatePersonDropdowns(); displayPeople(); displayTransactions(); updateDashboard(); });
-onValue(transactionsRef, snapshot => { transactions = snapshot.val() || {}; displayPeople(); displayTransactions(); updateDashboard(); });
+onValue(transactionsRef, snapshot => { transactions = snapshot.val() || {}; populatePlatformFilter(Object.values(transactions).map(platformLabel)); displayPeople(); displayTransactions(); updateDashboard(); });
 
 document.getElementById("transactionForm").addEventListener("submit", async event => {
   event.preventDefault();
